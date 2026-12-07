@@ -341,7 +341,12 @@ function sharePayload(){
     if(state.mode==='generic')return[sol.name,sol.volume,solutes.map(m=>sol.concs[m.id]||0)];
     return[sol.name,sol.volume,sol.totalConc,solutes.map(m=>sol.ratios[m.id]||0),sol.solventCode||'CB'];
   });
-  return{v:5,mode:state.mode,auto:usesAutoProposal(),m:solutes.map(s=>s.name),s};
+  const masters=solutes.map(m=>{
+    const input=document.querySelector(`[data-design="${m.id}"] .master-concentration`);
+    const mass=document.querySelector(`[data-master="${m.id}"] .actual-mass`);
+    return[input?Number(input.value):0,mass?Number(mass.value):null];
+  });
+  return{v:6,mode:state.mode,auto:usesAutoProposal(),m:solutes.map(s=>s.name),s,masters};
 }
 
 function encodePayload(data){
@@ -431,14 +436,38 @@ async function copyUrl(){
 }
 
 function restorePayload(data){
-  if(data.v===5||data.v===4||data.v===3){
+  if([3,4,5,6].includes(data.v)){
     applyModeUI(data.mode||'generic');
-    $('#autoProposal').checked=data.v===5?data.auto!==false:true;
+    $('#autoProposal').checked=data.v>=5?data.auto!==false:true;
     updateProposalDescription();
     clearAll();
     data.m.forEach(n=>addSolute(String(n||'')));
     if(state.mode==='generic')data.s.forEach(s=>addSolution(String(s[0]||''),Number(s[1])||1000,{concs:Array.isArray(s[2])?s[2]:[]}));
     else data.s.forEach(s=>addSolution(String(s[0]||''),Number(s[1])||1000,{totalConc:Number(s[2])||16,ratios:Array.isArray(s[3])?s[3]:[],solvent:String(s[4]||'CB')}));
+    if(data.v===6&&Array.isArray(data.masters)){
+      const {solutes,solutions}=readData();
+      const masters=solutes.map((m,i)=>({
+        ...m,
+        targetMax:Math.max(...solutions.map(s=>targetConc(s,m))),
+        required:solutions.reduce((sum,s)=>sum+targetConc(s,m)*s.volume/1000,0),
+        masterConc:Number((data.masters[i]||[])[0])||0,
+        entered:Number((data.masters[i]||[])[0])||0
+      }));
+      if(masters.some(m=>m.masterConc>0)){
+        renderMasterDesign(masters);
+        $('#masterStage').hidden=false;
+        if(masters.every(m=>m.required<=0||(Number.isFinite(m.masterConc)&&m.masterConc>0))){
+          calculate();
+          masters.forEach((m,i)=>{
+            const input=document.querySelector(`[data-master="${m.id}"] .actual-mass`);
+            const mass=Number((data.masters[i]||[])[1]);
+            if(input&&Number.isFinite(mass)&&mass>0)input.value=mass;
+          });
+          const firstMass=$$('.actual-mass')[0];
+          if(firstMass)firstMass.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+      }
+    }
     return true;
   }
   if([1,2].includes(data.v)){
